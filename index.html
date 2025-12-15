@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>THIS IS NOT A MENU</title>
+  <style>
+    :root { --bg:#0e0f12; --fg:#e9eef5; --muted:#9aa7b4; --accent:#7df9ff; }
+    body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;}
+    #wrap{height:100vh;display:flex;align-items:center;justify-content:center;overflow:hidden;}
+    #panel{position:relative;width:min(820px,92vw);height:min(520px,80vh);border:1px solid #263041;border-radius:18px;
+      box-shadow:0 18px 60px rgba(0,0,0,.55);background:radial-gradient(1200px 600px at 30% 20%, #182033 0%, #0e0f12 55%);}
+    #topbar{position:absolute;left:18px;right:18px;top:14px;display:flex;align-items:center;justify-content:space-between;}
+    .icon{width:36px;height:36px;border-radius:10px;border:1px solid #2a3446;display:grid;place-items:center;
+      cursor:pointer;user-select:none;transition:transform .12s ease;}
+    .icon:active{transform:scale(.96);}
+    #title{position:absolute;left:0;right:0;top:90px;text-align:center;font-weight:800;letter-spacing:.08em;}
+    .letter{display:inline-block;font-size:44px;cursor:pointer;user-select:none;position:relative;}
+    #menu{position:absolute;left:0;right:0;top:200px;display:flex;gap:14px;justify-content:center;flex-wrap:wrap;}
+    .btn{min-width:160px;padding:14px 18px;border-radius:14px;border:1px solid #2a3446;background:#131826;
+      color:var(--fg);cursor:pointer;font-weight:700;user-select:none;position:relative;overflow:hidden;}
+    .btn:hover{border-color:#3a4a66;}
+    .btn:active{transform:translateY(1px);}
+    #bubble{position:absolute;left:24px;right:24px;bottom:24px;min-height:72px;border-radius:16px;
+      border:1px solid #2a3446;background:rgba(10,12,18,.55);backdrop-filter: blur(6px);
+      padding:14px 16px;display:flex;gap:10px;align-items:flex-start;}
+    #narr{font-weight:800;color:var(--accent);min-width:88px;}
+    #text{color:var(--fg);line-height:1.35;}
+    #hint{color:var(--muted);font-size:12px;margin-top:6px;}
+    /* draggable ghost */
+    .dragging{opacity:.75;filter:drop-shadow(0 10px 18px rgba(0,0,0,.35));}
+    /* hidden channel */
+    #secret{position:absolute;right:18px;bottom:110px;color:#ffdf7d;opacity:0;transition:opacity .25s ease;
+      font-size:12px;max-width:260px;text-align:right;}
+    #secret.on{opacity:1;}
+  </style>
+</head>
+<body>
+<div id="wrap">
+  <div id="panel">
+    <div id="topbar">
+      <div class="icon" id="mute" title="Mute">🔇</div>
+      <div style="display:flex;gap:10px;">
+        <div class="icon" id="gear" title="Settings">⚙️</div>
+        <div class="icon" id="help" title="Help">?</div>
+      </div>
+    </div>
+
+    <div id="title" aria-label="Title"></div>
+
+    <div id="menu">
+      <div class="btn" id="play">PLAY</div>
+      <div class="btn" id="quit">QUIT</div>
+    </div>
+
+    <div id="secret">…why would muting show hints?<br/>Try moving a letter.</div>
+
+    <div id="bubble">
+      <div id="narr">NARR:</div>
+      <div style="flex:1">
+        <div id="text"></div>
+        <div id="hint"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ---------- state ----------
+  const S = {
+    stage: 0,
+    mute: false,
+    foundFallenLetter: false,
+    draggedLetterToPlay: false,
+    gearAligned: false,
+    quitRunning: false
+  };
+
+  // ---------- elements ----------
+  const titleEl = document.getElementById("title");
+  const textEl  = document.getElementById("text");
+  const hintEl  = document.getElementById("hint");
+  const playBtn = document.getElementById("play");
+  const quitBtn = document.getElementById("quit");
+  const muteIc  = document.getElementById("mute");
+  const gearIc  = document.getElementById("gear");
+  const helpIc  = document.getElementById("help");
+  const secret  = document.getElementById("secret");
+
+  // ---------- narrator ----------
+  const say = (msg, hint="") => { textEl.textContent = msg; hintEl.textContent = hint; };
+
+  // ---------- build title as draggable letters ----------
+  const TITLE = "THIS IS NOT A MENU";
+  const letters = [];
+  function rebuildTitle() {
+    titleEl.innerHTML = "";
+    letters.length = 0;
+    for (const ch of TITLE) {
+      const span = document.createElement("span");
+      span.className = "letter";
+      span.textContent = ch === " " ? "\u00A0" : ch;
+      span.dataset.isSpace = (ch===" ") ? "1" : "0";
+      titleEl.appendChild(span);
+      letters.push(span);
+    }
+  }
+  rebuildTitle();
+
+  // ---------- stage logic ----------
+  function setStage(n) {
+    S.stage = n;
+
+    if (n === 0) {
+      say("There is no menu. Do not click anything.", "Hint: the title looks… unstable.");
+    } else if (n === 1) {
+      say("Okay. One letter fell. That proves nothing.", "Hint: try dragging the fallen letter.");
+    } else if (n === 2) {
+      say("Fine. You made a ‘P lay’. That is not a real action.", "Hint: the gear might ‘align’.");
+    } else if (n === 3) {
+      say("Stop adjusting settings. There are no settings.", "Hint: muting might reveal something.");
+    } else if (n === 4) {
+      say("Absolutely do NOT press QUIT. It is… sensitive.", "Hint: corner it.");
+      S.quitRunning = true;
+      startQuitRun();
+    } else if (n === 5) {
+      say("…You win. This was a menu. Happy now?", "Press PLAY to start the actual tiny game.");
+      playBtn.textContent = "START";
+      playBtn.style.borderColor = "#7df9ff";
+    }
+  }
+  setStage(0);
+
+  // ---------- interactions ----------
+  // 1) Click letters: eventually one "falls" (becomes draggable absolute positioned)
+  let fallIndex = 5; // deterministic for prototype
+  letters.forEach((l, i) => {
+    if (l.dataset.isSpace === "1") return;
+    l.addEventListener("click", () => {
+      if (S.stage > 1) return;
+      if (i === fallIndex && !S.foundFallenLetter) {
+        S.foundFallenLetter = true;
+        makeFallen(l);
+        setStage(1);
+      } else {
+        // tiny jiggle feedback
+        l.style.transform = "translateY(1px)";
+        setTimeout(() => l.style.transform = "", 70);
+      }
+    });
+  });
+
+  function makeFallen(letterEl) {
+    const r = letterEl.getBoundingClientRect();
+    const panelR = document.getElementById("panel").getBoundingClientRect();
+
+    letterEl.style.position = "absolute";
+    letterEl.style.left = (r.left - panelR.left) + "px";
+    letterEl.style.top  = (r.top  - panelR.top) + "px";
+    letterEl.style.zIndex = 10;
+    letterEl.style.transition = "transform .2s ease";
+    letterEl.style.transform = "translateY(110px) rotate(12deg)";
+    letterEl.dataset.fallen = "1";
+
+    enableDrag(letterEl, (x,y) => {
+      // if dragged onto play button -> stage 2
+      const b = playBtn.getBoundingClientRect();
+      if (!S.draggedLetterToPlay && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom) {
+        S.draggedLetterToPlay = true;
+        playBtn.textContent = "P  LAY";
+        playBtn.dataset.broken = "1";
+        setStage(2);
+      }
+    });
+  }
+
+  // 2) Gear: rotate; if aligned to 90deg => stage 3
+  let gearAngle = 0;
+  gearIc.addEventListener("click", () => {
+    gearAngle = (gearAngle + 30) % 360;
+    gearIc.style.transform = `rotate(${gearAngle}deg)`;
+    if (S.stage === 2 && !S.gearAligned && (gearAngle % 360) === 90) {
+      S.gearAligned = true;
+      setStage(3);
+    }
+  });
+
+  // 3) Mute: reveals secret hint channel; if used after stage 3 => stage 4
+  muteIc.addEventListener("click", () => {
+    S.mute = !S.mute;
+    muteIc.textContent = S.mute ? "🔈" : "🔇";
+    secret.classList.toggle("on", S.mute);
+    if (S.stage === 3 && S.mute) setStage(4);
+  });
+
+  // 4) Quit runs away; catch by “cornering” (moving mouse to constrain it)
+  function startQuitRun() {
+    const panel = document.getElementById("panel");
+    let qx = 0, qy = 0;
+    const speed = 10;
+
+    function moveAway(mx, my) {
+      const pr = panel.getBoundingClientRect();
+      const qr = quitBtn.getBoundingClientRect();
+      const cx = (qr.left + qr.right)/2;
+      const cy = (qr.top + qr.bottom)/2;
+      const dx = cx - mx, dy = cy - my;
+      const len = Math.max(1, Math.hypot(dx,dy));
+      qx += (dx/len) * speed;
+      qy += (dy/len) * speed;
+
+      // clamp within panel
+      const maxX = pr.width - qr.width - 36;
+      const maxY = pr.height - qr.height - 36;
+      qx = Math.max(18, Math.min(maxX, qx));
+      qy = Math.max(120, Math.min(maxY, qy));
+
+      quitBtn.style.position = "absolute";
+      quitBtn.style.left = qx + "px";
+      quitBtn.style.top  = qy + "px";
+
+      // "caught" if pushed into bottom-left corner
+      if (S.stage === 4 && qx <= 20 && qy >= (maxY - 10)) {
+        S.quitRunning = false;
+        setStage(5);
+        panel.removeEventListener("mousemove", onMove);
+      }
+    }
+
+    function onMove(e) { moveAway(e.clientX, e.clientY); }
+    panel.addEventListener("mousemove", onMove);
+    // initial position
+    qx = 18; qy = 240;
+    quitBtn.style.position = "absolute";
+    quitBtn.style.left = qx + "px";
+    quitBtn.style.top  = qy + "px";
+  }
+
+  // Play button: only works at final stage
+  playBtn.addEventListener("click", () => {
+    if (S.stage < 5) {
+      say("No.", "Hint: you’re not supposed to ‘play’ yet.");
+      return;
+    }
+    // tiny “actual game” stub
+    say("Tiny game started: press SPACE to blink the background 5 times.", "SPACE x5 to finish.");
+    let k = 0;
+    window.addEventListener("keydown", function onKey(ev) {
+      if (ev.code !== "Space") return;
+      k++;
+      document.body.style.filter = (k % 2) ? "invert(1)" : "invert(0)";
+      if (k >= 5) {
+        window.removeEventListener("keydown", onKey);
+        document.body.style.filter = "invert(0)";
+        say("End. There was a game. Briefly.", "Refresh to replay.");
+      }
+    });
+  });
+
+  helpIc.addEventListener("click", () => {
+    say("Help is unavailable.", "Hint: the UI is the level.");
+  });
+
+  // ---------- generic drag helper ----------
+  function enableDrag(el, onDropCheck) {
+    let dragging = false, offX = 0, offY = 0;
+
+    const panel = document.getElementById("panel");
+    const panelR = () => panel.getBoundingClientRect();
+
+    el.addEventListener("pointerdown", (e) => {
+      if (el.dataset.fallen !== "1") return;
+      dragging = true;
+      el.classList.add("dragging");
+      el.setPointerCapture(e.pointerId);
+      const r = el.getBoundingClientRect();
+      offX = e.clientX - r.left;
+      offY = e.clientY - r.top;
+    });
+
+    el.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const pr = panelR();
+      const x = e.clientX - pr.left - offX;
+      const y = e.clientY - pr.top  - offY;
+      el.style.left = x + "px";
+      el.style.top  = y + "px";
+    });
+
+    el.addEventListener("pointerup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      el.classList.remove("dragging");
+      onDropCheck?.(e.clientX, e.clientY);
+    });
+  }
+})();
+</script>
